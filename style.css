@@ -174,22 +174,29 @@ body {
     width: 100%;
     border-radius: 10px 10px 0 0;
     overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: none;
 }
 
 .lane-header {
     flex: 1;
     text-align: center;
     padding: 8px 4px;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     font-weight: 700;
     color: #fff;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .bike-lane { background: #2e7d32; }
 .car-lane { background: #1565c0; }
 .van-lane { background: #e65100; }
 .truck-lane { background: #b71c1c; }
+.mixed-light-lane { background: linear-gradient(90deg, #2e7d32, #1565c0); }
+.mixed-heavy-lane { background: linear-gradient(90deg, #e65100, #b71c1c); }
 
 /* ---- Road ---- */
 .road {
@@ -237,7 +244,7 @@ body {
         transparent 24px,
         transparent 48px
     );
-    animation: road-scroll 0.8s linear infinite;
+    animation: road-scroll var(--road-scroll-dur, 0.8s) linear infinite;
 }
 
 @keyframes road-scroll {
@@ -358,11 +365,22 @@ body {
 }
 
 /* Turn Indicator blink animation when changing lanes */
-.vehicle.indicating-left::before {
-    animation: blink-left 0.4s infinite alternate;
+@keyframes blink-left {
+    0%, 100% { box-shadow: -4px -2px 8px rgba(255, 193, 7, 0.95); }
+    50% { box-shadow: none; }
 }
-.vehicle.indicating-right::before {
-    animation: blink-right 0.4s infinite alternate;
+@keyframes blink-right {
+    0%, 100% { box-shadow: 4px -2px 8px rgba(255, 193, 7, 0.95); }
+    50% { box-shadow: none; }
+}
+
+.vehicle.indicating-left {
+    box-shadow: -5px 0 12px rgba(255, 193, 7, 0.85), 0 8px 16px rgba(0, 0, 0, 0.65);
+    animation: blink-left 0.45s infinite;
+}
+.vehicle.indicating-right {
+    box-shadow: 5px 0 12px rgba(255, 193, 7, 0.85), 0 8px 16px rgba(0, 0, 0, 0.65);
+    animation: blink-right 0.45s infinite;
 }
 
 .vehicle.detected {
@@ -370,15 +388,36 @@ body {
     border: 2px solid #00d4ff;
 }
 
+.vehicle.yielding {
+    border: 2px solid #ffc107;
+    box-shadow: 0 0 14px rgba(255, 193, 7, 0.8), 0 8px 18px rgba(0, 0, 0, 0.7);
+}
+
 .vehicle.sorted {
     border: 2px solid #4caf50;
     box-shadow: 0 0 14px rgba(76, 175, 80, 0.8), 0 8px 18px rgba(0, 0, 0, 0.7);
 }
 
-.vehicle.type-bike { background: linear-gradient(180deg, #388e3c, #1b5e20); width: 28px; height: 44px; font-size: 1.1rem; }
-.vehicle.type-car { background: linear-gradient(180deg, #1976d2, #0d47a1); width: 36px; height: 52px; }
-.vehicle.type-van { background: linear-gradient(180deg, #f57c00, #e65100); width: 40px; height: 60px; font-size: 1.3rem; }
-.vehicle.type-truck { background: linear-gradient(180deg, #d32f2f, #b71c1c); width: 44px; height: 72px; font-size: 1.5rem; }
+/* Lane 1 — Small Vehicles */
+.vehicle.type-cycle  { background: linear-gradient(180deg, #43a047, #2e7d32); width: 26px; height: 40px; font-size: 1.05rem; }
+.vehicle.type-bike   { background: linear-gradient(180deg, #388e3c, #1b5e20); width: 28px; height: 44px; font-size: 1.1rem; }
+.vehicle.type-scooty { background: linear-gradient(180deg, #2e7d32, #144d17); width: 28px; height: 44px; font-size: 1.1rem; }
+
+/* Lane 2 — Medium Vehicles */
+.vehicle.type-auto { background: linear-gradient(180deg, #00897b, #004d40); width: 34px; height: 48px; font-size: 1.25rem; }
+.vehicle.type-car  { background: linear-gradient(180deg, #1976d2, #0d47a1); width: 36px; height: 52px; }
+.vehicle.type-taxi { background: linear-gradient(180deg, #fbc02d, #f57f17); width: 36px; height: 52px; }
+
+/* Lane 3 — Large Vehicles */
+.vehicle.type-van       { background: linear-gradient(180deg, #f57c00, #e65100); width: 40px; height: 60px; font-size: 1.3rem; }
+.vehicle.type-pickup    { background: linear-gradient(180deg, #ef6c00, #bf360c); width: 40px; height: 60px; font-size: 1.3rem; }
+.vehicle.type-ambulance { background: linear-gradient(180deg, #ffffff, #cfd8dc); width: 40px; height: 60px; font-size: 1.3rem; color: #b71c1c; }
+.vehicle.type-ambulance .v-tag { color: #b71c1c; text-shadow: none; }
+
+/* Lane 4 — Heavy Vehicles */
+.vehicle.type-bus     { background: linear-gradient(180deg, #c62828, #8e0000); width: 44px; height: 70px; font-size: 1.45rem; }
+.vehicle.type-truck   { background: linear-gradient(180deg, #d32f2f, #b71c1c); width: 44px; height: 72px; font-size: 1.5rem; }
+.vehicle.type-tractor { background: linear-gradient(180deg, #ad1457, #880e4f); width: 42px; height: 64px; font-size: 1.4rem; }
 
 /* ==============================
    LIVE MODE STYLES
@@ -487,6 +526,8 @@ body {
     background: #16213e;
     border-radius: 10px;
     padding: 14px;
+    border: 1px solid rgba(0, 212, 255, 0.08);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
 }
 
 .dash-card h3 {
@@ -685,17 +726,60 @@ body {
     color: #fff;
 }
 
+/* Segmented Lane Selector (2 / 3 / 4 lanes) */
+.lane-count-group {
+    display: flex;
+    background: #0f0f1a;
+    border-radius: 8px;
+    padding: 3px;
+    gap: 4px;
+    flex: 1;
+}
+
+.lane-count-btn {
+    flex: 1;
+    padding: 6px 4px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #888;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.lane-count-btn:hover {
+    color: #e0e0e0;
+    background: #1a2442;
+}
+
+.lane-count-btn.active {
+    background: #00d4ff;
+    color: #0f0f1a;
+    box-shadow: 0 0 10px rgba(0, 212, 255, 0.35);
+}
+
+.vl-item.yielding { border-left-color: #ffc107; }
+
 /* ---- Responsive ---- */
 @media (max-width: 900px) {
+    .app {
+        height: auto;
+        min-height: 100vh;
+    }
     .main {
         flex-direction: column;
+        overflow-y: auto;
     }
     .dashboard {
         width: 100%;
         border-left: none;
         border-top: 2px solid #16213e;
-        max-height: 350px;
+        max-height: none;
     }
-    .road { height: 400px; }
+    .road { height: 420px; }
     .mode-toggle { order: 3; width: 100%; justify-content: center; }
+    .mode-btn { padding: 7px 10px; font-size: 0.78rem; flex: 1; text-align: center; }
+    .header-left .tagline { display: none; }
 }

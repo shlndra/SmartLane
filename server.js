@@ -24,8 +24,9 @@ app.get('/driver', (req, res) => {
     res.sendFile(__dirname + '/driver.html');
 });
 
-// ---- Connected Drivers ----
-const drivers = new Map(); // socketId -> { id, type, lat, lng, speed, heading, timestamp }
+// ---- Connected Drivers & Active Zone ----
+const drivers = new Map(); // socketId -> { id, type, category, label, emoji, name, lat, lng, speed, heading, timestamp }
+let activeZone = null;
 
 // ---- WebSocket Logic ----
 io.on('connection', (socket) => {
@@ -35,13 +36,19 @@ io.on('connection', (socket) => {
 
     // ---- DRIVER events ----
     if (role === 'driver') {
+        if (activeZone) {
+            socket.emit('zone:update', activeZone);
+        }
 
         // Driver registers with vehicle type
         socket.on('driver:register', (data) => {
             const driver = {
                 id: socket.id,
                 name: data.name || 'Driver',
-                type: data.type, // bike, car, van, truck
+                type: data.type,
+                category: data.category || null,
+                label: data.label || null,
+                emoji: data.emoji || null,
                 lat: null,
                 lng: null,
                 speed: 0,
@@ -74,16 +81,29 @@ io.on('connection', (socket) => {
             driver.heading = data.heading || 0;
             driver.timestamp = Date.now();
 
-            // Broadcast to all dashboards
+            // Broadcast to all dashboards & drivers
             io.emit('vehicle:update', {
                 id: socket.id,
                 type: driver.type,
+                category: driver.category,
+                label: driver.label,
+                emoji: driver.emoji,
                 name: driver.name,
                 lat: data.lat,
                 lng: data.lng,
                 speed: data.speed || 0,
                 heading: data.heading || 0,
             });
+        });
+
+        // Driver explicitly stops sharing
+        socket.on('driver:leave', () => {
+            const driver = drivers.get(socket.id);
+            if (driver) {
+                console.log(`⏹ Driver stopped sharing: ${driver.name} (${driver.type})`);
+                drivers.delete(socket.id);
+                io.emit('vehicle:left', { id: socket.id });
+            }
         });
 
         // Driver disconnects
@@ -99,6 +119,9 @@ io.on('connection', (socket) => {
 
     // ---- DASHBOARD events ----
     if (role === 'dashboard') {
+        if (activeZone) {
+            socket.emit('zone:update', activeZone);
+        }
 
         // Send current active drivers to new dashboard
         const activeDrivers = [];
@@ -111,12 +134,14 @@ io.on('connection', (socket) => {
 
         // Dashboard sets zone
         socket.on('zone:set', (data) => {
-            // Broadcast zone to all drivers so they can see it
+            activeZone = data;
+            // Broadcast zone to all drivers & dashboards so they stay in sync
             io.emit('zone:update', data);
-            console.log(`📌 Zone set at ${data.lat.toFixed(5)}, ${data.lng.toFixed(5)} (radius: ${data.radius}m)`);
+            console.log(`📌 Zone set at ${data.lat.toFixed(5)}, ${data.lng.toFixed(5)} (radius: ${data.radius}m, lanes: ${data.lanes || 4})`);
         });
 
         socket.on('zone:remove', () => {
+            activeZone = null;
             io.emit('zone:removed');
             console.log('📌 Zone removed');
         });
@@ -147,11 +172,11 @@ server.listen(PORT, () => {
     console.log('  ╔═══════════════════════════════════════════════════╗');
     console.log('  ║           🚗  SmartLane Server Running           ║');
     console.log('  ╠═══════════════════════════════════════════════════╣');
-    console.log(`  ║  Dashboard:  http://localhost:${PORT}               ║`);
-    console.log(`  ║  Driver:     http://localhost:${PORT}/driver         ║`);
+    console.log(`  ║  Unified App: http://localhost:${PORT}               ║`);
+    console.log(`  ║  Driver Tab:  http://localhost:${PORT}/#driver       ║`);
     console.log('  ╠═══════════════════════════════════════════════════╣');
     console.log('  ║  📱 Share this with drivers (same WiFi):         ║');
-    console.log(`  ║  http://${localIP}:${PORT}/driver       ║`);
+    console.log(`  ║  http://${localIP}:${PORT}/#driver      ║`);
     console.log('  ╚═══════════════════════════════════════════════════╝');
     console.log('');
 });

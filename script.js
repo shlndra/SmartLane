@@ -6,6 +6,7 @@
 let currentMode = 'demo';
 
 function switchMode(mode) {
+    if (!document.getElementById(mode + '-mode')) return;
     currentMode = mode;
 
     // Toggle mode content visibility
@@ -14,7 +15,13 @@ function switchMode(mode) {
 
     // Toggle mode button active state
     document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.remove('active'));
-    document.getElementById('btn-' + mode + '-mode').classList.add('active');
+    const activeBtn = document.getElementById('btn-' + mode + '-mode');
+    if (activeBtn) activeBtn.classList.add('active');
+
+    // Sync URL hash for seamless single-link sharing
+    if (window.location.hash !== '#' + mode) {
+        history.replaceState(null, '', mode === 'demo' ? window.location.pathname : '#' + mode);
+    }
 
     // Initialize live mode map on first switch
     if (mode === 'live' && typeof initLiveMode === 'function') {
@@ -46,34 +53,66 @@ const CONFIG = {
     spawnInterval: 2000,
     baseSpeed: 1.2,
     speedMultiplier: 2,
-    detectionLinePercent: 0.45,
-    sortedZonePercent: 0.20,
+    detectionLinePercent: 0.48,
+    sortedZonePercent: 0.25,
     maxVehiclesOnRoad: 20,
+    roadLanes: 4,
 };
 
 const VEHICLE_TYPES = {
-    // Lane 1 — Small
-    bike:      { emoji: '🏍️', label: 'Bike',       lane: 0, color: '#2e7d32' },
-    scooty:    { emoji: '🛵', label: 'Scooty',     lane: 0, color: '#2e7d32' },
-    cycle:     { emoji: '🚲', label: 'Bicycle',    lane: 0, color: '#2e7d32' },
+    // Small (Lane 1)
+    bike:      { emoji: '🏍️', label: 'Bike',      category: 'small',  width: 28, color: '#2e7d32' },
+    scooty:    { emoji: '🛵', label: 'Scooty',    category: 'small',  width: 28, color: '#2e7d32' },
+    cycle:     { emoji: '🚲', label: 'Bicycle',   category: 'small',  width: 26, color: '#2e7d32' },
 
-    // Lane 2 — Medium
-    car:       { emoji: '🚗', label: 'Car',        lane: 1, color: '#1565c0' },
-    auto:      { emoji: '🛺', label: 'Auto',       lane: 1, color: '#1565c0' },
-    taxi:      { emoji: '🚕', label: 'Taxi',       lane: 1, color: '#1565c0' },
+    // Medium (Lane 2)
+    car:       { emoji: '🚗', label: 'Car',       category: 'medium', width: 36, color: '#1565c0' },
+    auto:      { emoji: '🛺', label: 'Auto',      category: 'medium', width: 34, color: '#00897b' },
+    taxi:      { emoji: '🚕', label: 'Taxi',      category: 'medium', width: 36, color: '#f57f17' },
 
-    // Lane 3 — Large
-    van:       { emoji: '🚐', label: 'Van/Tempo',  lane: 2, color: '#e65100' },
-    ambulance: { emoji: '🚑', label: 'Ambulance',  lane: 2, color: '#e65100' },
-    pickup:    { emoji: '🛻', label: 'Pickup',     lane: 2, color: '#e65100' },
+    // Large (Lane 3)
+    van:       { emoji: '🚐', label: 'Van/Tempo', category: 'large',  width: 40, color: '#e65100' },
+    ambulance: { emoji: '🚑', label: 'Ambulance', category: 'large',  width: 40, color: '#ffffff' },
+    pickup:    { emoji: '🛻', label: 'Pickup',    category: 'large',  width: 40, color: '#ef6c00' },
 
-    // Lane 4 — Heavy
-    truck:     { emoji: '🚛', label: 'Truck',      lane: 3, color: '#b71c1c' },
-    bus:       { emoji: '🚌', label: 'Bus',        lane: 3, color: '#b71c1c' },
-    tractor:   { emoji: '🚜', label: 'Tractor',    lane: 3, color: '#b71c1c' },
+    // Heavy (Lane 4)
+    truck:     { emoji: '🚛', label: 'Truck',     category: 'heavy',  width: 44, color: '#b71c1c' },
+    bus:       { emoji: '🚌', label: 'Bus',       category: 'heavy',  width: 44, color: '#c62828' },
+    tractor:   { emoji: '🚜', label: 'Tractor',   category: 'heavy',  width: 42, color: '#ad1457' },
 };
 
 const TYPE_KEYS = Object.keys(VEHICLE_TYPES);
+
+const DEMO_LANE_CONFIGS = {
+    4: [
+        { label: '🏍️ L1: Small',  cls: 'bike-lane' },
+        { label: '🚗 L2: Medium', cls: 'car-lane' },
+        { label: '🚐 L3: Large',  cls: 'van-lane' },
+        { label: '🚛 L4: Heavy',  cls: 'truck-lane' },
+    ],
+    3: [
+        { label: '🏍️ L1: Small',         cls: 'bike-lane' },
+        { label: '🚗 L2: Medium',        cls: 'car-lane' },
+        { label: '🚐🚛 L3: Large & Heavy', cls: 'mixed-heavy-lane' },
+    ],
+    2: [
+        { label: '🏍️🚗 L1: Light & Fast', cls: 'mixed-light-lane' },
+        { label: '🚐🚛 L2: Large & Heavy', cls: 'mixed-heavy-lane' },
+    ]
+};
+
+function getDemoLaneIndex(category, laneCount = CONFIG.roadLanes) {
+    if (laneCount === 2) {
+        return (category === 'small' || category === 'medium') ? 0 : 1;
+    }
+    if (laneCount === 3) {
+        if (category === 'small') return 0;
+        if (category === 'medium') return 1;
+        return 2;
+    }
+    const map4 = { small: 0, medium: 1, large: 2, heavy: 3 };
+    return map4[category] ?? 1;
+}
 
 let vehicles = [];
 let vehicleIdCounter = 0;
@@ -81,7 +120,7 @@ let autoSpawning = false;
 let autoSpawnTimer = null;
 let animFrameId = null;
 let stats = { total: 0, detected: 0, sorted: 0, passed: 0 };
-let typeCounts = { bike: 0, car: 0, van: 0, truck: 0 };
+let classCounts = { small: 0, medium: 0, large: 0, heavy: 0 };
 
 const roadEl = document.getElementById('road');
 const vehicleListEl = document.getElementById('vehicle-list');
@@ -107,19 +146,29 @@ class Vehicle {
     constructor(type) {
         this.id = ++vehicleIdCounter;
         this.type = type;
-        this.info = VEHICLE_TYPES[type];
-        this.roadWidth = roadEl.clientWidth;
-        this.roadHeight = roadEl.clientHeight;
-        
-        // Spawn across road randomly
-        this.x = Math.random() * (this.roadWidth - 55) + 10;
-        this.y = this.roadHeight + 20 + Math.random() * 40;
+        this.info = VEHICLE_TYPES[type] || VEHICLE_TYPES.car;
+        this.width = this.info.width || 38;
+        this.roadWidth = roadEl.clientWidth || 500;
+        this.roadHeight = roadEl.clientHeight || 540;
+
+        // Spawn across road randomly while avoiding direct spawn overlap
+        let spawnX = Math.random() * Math.max(40, this.roadWidth - this.width - 20) + 10;
+        let spawnY = this.roadHeight + 20 + Math.random() * 35;
+        for (const other of vehicles) {
+            if (!other.passed && Math.abs(other.y - spawnY) < 70 && Math.abs(other.x - spawnX) < 48) {
+                spawnY = Math.max(spawnY, other.y + 75);
+            }
+        }
+
+        this.x = spawnX;
+        this.y = spawnY;
         this.vx = 0;
         this.vy = 0;
         this.rotation = 0;
+        this.yielding = false;
 
-        const laneWidth = this.roadWidth / 4;
-        this.targetX = this.info.lane * laneWidth + (laneWidth / 2) - 19;
+        this.targetLane = getDemoLaneIndex(this.info.category, CONFIG.roadLanes);
+        this.targetX = this.computeTargetX();
 
         this.detected = false;
         this.sorted = false;
@@ -133,7 +182,12 @@ class Vehicle {
         roadEl.appendChild(this.element);
 
         stats.total++;
-        typeCounts[type]++;
+        classCounts[this.info.category] = (classCounts[this.info.category] || 0) + 1;
+    }
+
+    computeTargetX() {
+        const laneWidth = this.roadWidth / CONFIG.roadLanes;
+        return this.targetLane * laneWidth + (laneWidth / 2) - (this.width / 2);
     }
 
     createElement() {
@@ -149,17 +203,21 @@ class Vehicle {
     update(allVehicles) {
         if (this.passed) return;
 
+        // Keep target synchronized with active road lane configuration
+        this.targetLane = getDemoLaneIndex(this.info.category, CONFIG.roadLanes);
+        this.targetX = this.computeTargetX();
+
         // Base speed with individual vehicle variation
         let currentSpeed = CONFIG.baseSpeed * CONFIG.speedMultiplier * this.speedFactor;
 
-        // Collision avoidance: check vehicle directly ahead in same lane / close proximity
+        // Collision avoidance: check vehicle directly ahead in same path / close proximity
         for (let other of allVehicles) {
             if (other.id !== this.id && !other.passed) {
                 const dy = this.y - other.y;
-                const dx = Math.abs(this.x - other.x);
-                if (dy > 0 && dy < 65 && dx < 28) {
-                    // Slow down to match car ahead
-                    currentSpeed = Math.min(currentSpeed, other.vy * 0.9);
+                const centerDx = Math.abs((this.x + this.width / 2) - (other.x + other.width / 2));
+                if (dy > 0 && dy < 72 && centerDx < 32) {
+                    // Slow down smoothly to match lead vehicle
+                    currentSpeed = Math.min(currentSpeed, Math.max(0.3, other.vy * 0.92));
                 }
             }
         }
@@ -175,55 +233,56 @@ class Vehicle {
         }
 
         // Realistic Anti-Overtake & Gap-Acceptance Lane Change
+        this.yielding = false;
         if (this.detected && !this.sorted) {
-            const laneWidth = this.roadWidth / 4;
-            const currentLane = Math.floor(this.x / laneWidth);
-            const targetLane = this.info.lane;
+            const laneCount = CONFIG.roadLanes;
+            const laneWidth = this.roadWidth / laneCount;
+            const centerX = this.x + (this.width / 2);
+            const currentLane = Math.max(0, Math.min(laneCount - 1, Math.floor(centerX / laneWidth)));
+            const targetLane = this.targetLane;
 
-            // Determine intermediate step (one lane at a time)
+            // Step one adjacent lane at a time (never sweep across multiple lanes)
             let stepLane = currentLane;
             if (currentLane < targetLane) stepLane = currentLane + 1;
             else if (currentLane > targetLane) stepLane = currentLane - 1;
 
-            const intermediateTargetX = stepLane * laneWidth + (laneWidth / 2) - 19;
+            const intermediateTargetX = stepLane * laneWidth + (laneWidth / 2) - (this.width / 2);
             const dx = intermediateTargetX - this.x;
 
-            // Gap Acceptance Check in the adjacent lane before moving:
-            // Check if there is another vehicle alongside or too close
             let gapSafe = true;
             let vehicleBlockingAhead = false;
 
-            for (let other of allVehicles) {
-                if (other.id !== this.id && !other.passed) {
-                    const otherLane = Math.floor(other.x / laneWidth);
-                    // Check if other vehicle is in the step lane
-                    if (otherLane === stepLane) {
-                        const distY = this.y - other.y; // positive: other is ahead, negative: other is behind
-                        
-                        // Blind-spot / alongside collision hazard (within 55px ahead or 50px behind)
-                        if (Math.abs(distY) < 55) {
-                            gapSafe = false;
-                            if (distY > 0) vehicleBlockingAhead = true;
+            if (stepLane !== currentLane || Math.abs(dx) > 6) {
+                for (let other of allVehicles) {
+                    if (other.id !== this.id && !other.passed) {
+                        const otherCenter = other.x + (other.width / 2);
+                        const otherLane = Math.max(0, Math.min(laneCount - 1, Math.floor(otherCenter / laneWidth)));
+                        if (otherLane === stepLane && stepLane !== currentLane) {
+                            const distY = this.y - other.y; // >0 means other is ahead
+                            if (Math.abs(distY) < 60) {
+                                gapSafe = false;
+                                if (distY > 0) vehicleBlockingAhead = true;
+                            }
                         }
                     }
                 }
             }
 
-            // If unsafe gap, YIELD gently (slow down to let the blocking vehicle pass ahead, so we merge BEHIND them)
             if (!gapSafe) {
+                this.yielding = true;
                 if (vehicleBlockingAhead) {
-                    // Yield: gently brake so lead car pulls ahead, creating a safe gap behind it
-                    this.vy *= 0.85;
+                    // Yield gently so lead vehicle pulls ahead and we merge behind it
+                    this.vy *= 0.82;
                 }
-                // Maintain current lane until clear gap is verified
                 this.rotation = 0;
+                this.element.classList.add('yielding');
                 this.element.classList.remove('indicating-left', 'indicating-right');
-            } else if (Math.abs(dx) > 3) {
-                // Safe gap confirmed: execute smooth lane shift without aggressive overtaking
-                const steerSpeed = Math.min(Math.abs(dx) * 0.04, 2.0) * Math.sign(dx);
+            } else if (Math.abs(dx) > 2.5) {
+                this.element.classList.remove('yielding');
+                const steerSpeed = Math.min(Math.abs(dx) * 0.045, 2.1) * Math.sign(dx);
                 this.x += steerSpeed;
-                this.rotation = steerSpeed * 4.0; // realistic steering angle
-                
+                this.rotation = steerSpeed * 3.8;
+
                 if (steerSpeed < 0) {
                     this.element.classList.add('indicating-left');
                     this.element.classList.remove('indicating-right');
@@ -234,22 +293,23 @@ class Vehicle {
             } else {
                 this.x = intermediateTargetX;
                 this.rotation = 0;
-                this.element.classList.remove('indicating-left', 'indicating-right');
+                this.element.classList.remove('yielding', 'indicating-left', 'indicating-right');
             }
 
             const pixelsToZone = this.y - this.sortedY;
             const pixelsPerSecond = Math.max(1, this.vy) * 60;
             this.eta = Math.max(0, Math.round(pixelsToZone / pixelsPerSecond));
-            this.element.querySelector('.v-tag').textContent = this.eta + 's';
+            this.element.querySelector('.v-tag').textContent = this.yielding ? '⏸' : (this.eta + 's');
         }
 
         // Fully sorted into designated final lane
         if (!this.sorted && this.y <= this.sortedY + 20 && Math.abs(this.x - this.targetX) < 8) {
             this.sorted = true;
+            this.yielding = false;
             this.rotation = 0;
-            this.element.classList.remove('detected', 'indicating-left', 'indicating-right');
+            this.element.classList.remove('detected', 'yielding', 'indicating-left', 'indicating-right');
             this.element.classList.add('sorted');
-            this.element.querySelector('.v-tag').textContent = 'L' + (this.info.lane + 1);
+            this.element.querySelector('.v-tag').textContent = 'L' + (this.targetLane + 1);
             stats.sorted++;
         }
 
@@ -267,6 +327,44 @@ class Vehicle {
     }
 }
 
+// ---- Adaptive Demo Lane Configuration ----
+function setDemoLanes(count) {
+    CONFIG.roadLanes = count;
+
+    document.querySelectorAll('[data-demo-lanes]').forEach(btn => {
+        btn.classList.toggle('active', parseInt(btn.dataset.demoLanes) === count);
+    });
+
+    const headersEl = document.getElementById('demo-lane-headers');
+    if (headersEl) {
+        const defs = DEMO_LANE_CONFIGS[count] || DEMO_LANE_CONFIGS[4];
+        headersEl.innerHTML = defs.map(d => `<div class="lane-header ${d.cls}">${d.label}</div>`).join('');
+    }
+
+    const dividersEl = document.getElementById('road-dividers');
+    if (dividersEl) {
+        const divs = [];
+        for (let i = 1; i < count; i++) {
+            const pct = (i / count) * 100;
+            divs.push(`<div class="lane-divider" style="left: ${pct}%"></div>`);
+        }
+        dividersEl.innerHTML = divs.join('');
+    }
+
+    // Re-evaluate vehicle target lanes seamlessly
+    vehicles.forEach(v => {
+        if (!v.passed) {
+            v.targetLane = getDemoLaneIndex(v.info.category, count);
+            v.targetX = v.computeTargetX();
+            if (v.sorted && Math.abs(v.x - v.targetX) >= 8) {
+                v.sorted = false;
+                v.element.classList.remove('sorted');
+                v.element.classList.add('detected');
+            }
+        }
+    });
+}
+
 // ---- Game Loop ----
 function gameLoop() {
     vehicles.forEach(v => v.update(vehicles));
@@ -281,25 +379,25 @@ function updateDemoDashboard() {
     document.getElementById('stat-sorted').textContent = stats.sorted;
     document.getElementById('stat-passed').textContent = stats.passed;
 
-    document.getElementById('count-bike').textContent = typeCounts.bike;
-    document.getElementById('count-car').textContent = typeCounts.car;
-    document.getElementById('count-van').textContent = typeCounts.van;
-    document.getElementById('count-truck').textContent = typeCounts.truck;
+    document.getElementById('count-bike').textContent = classCounts.small;
+    document.getElementById('count-car').textContent = classCounts.medium;
+    document.getElementById('count-van').textContent = classCounts.large;
+    document.getElementById('count-truck').textContent = classCounts.heavy;
 
     const approaching = vehicles.filter(v => v.detected && !v.passed);
     if (approaching.length === 0) {
         vehicleListEl.innerHTML = '<p class="empty-msg">No vehicles detected yet...</p>';
     } else {
         vehicleListEl.innerHTML = approaching
-            .sort((a, b) => (a.eta || 99) - (b.eta || 99))
+            .sort((a, b) => (a.eta ?? 99) - (b.eta ?? 99))
             .map(v => `
-                <div class="vl-item ${v.detected ? 'detected' : ''}">
+                <div class="vl-item ${v.yielding ? 'yielding' : (v.detected ? 'detected' : '')}">
                     <span class="vl-emoji">${v.info.emoji}</span>
                     <div class="vl-info">
                         <div class="vl-type">${v.info.label} #${v.id}</div>
-                        <div class="vl-lane">→ Lane ${v.info.lane + 1}</div>
+                        <div class="vl-lane">→ Lane ${v.targetLane + 1}${v.yielding ? ' (Yielding gap)' : ''}</div>
                     </div>
-                    <span class="vl-eta">${v.sorted ? '✅' : v.eta + 's'}</span>
+                    <span class="vl-eta">${v.sorted ? '✅' : (v.yielding ? '⏸' : v.eta + 's')}</span>
                 </div>
             `).join('');
     }
@@ -333,6 +431,8 @@ function toggleAutoSpawn() {
 function updateSpeed(val) {
     CONFIG.speedMultiplier = parseInt(val);
     document.getElementById('speed-label').textContent = val + 'x';
+    const scrollDur = (1.6 / Math.max(1, CONFIG.speedMultiplier)).toFixed(2) + 's';
+    document.documentElement.style.setProperty('--road-scroll-dur', scrollDur);
 }
 
 function resetSimulation() {
@@ -341,24 +441,37 @@ function resetSimulation() {
     vehicles = [];
     vehicleIdCounter = 0;
     stats = { total: 0, detected: 0, sorted: 0, passed: 0 };
-    typeCounts = { bike: 0, car: 0, van: 0, truck: 0 };
+    classCounts = { small: 0, medium: 0, large: 0, heavy: 0 };
     updateDemoDashboard();
 }
 
 // ---- Init Demo ----
 window.addEventListener('DOMContentLoaded', () => {
+    setDemoLanes(4);
+    updateSpeed(document.getElementById('speed-slider')?.value || 2);
     animFrameId = requestAnimationFrame(gameLoop);
     toggleAutoSpawn();
+
+    // Respect URL hash or ?mode= param for direct Driver / Live links
+    const params = new URLSearchParams(window.location.search);
+    const hashMode = window.location.hash.replace('#', '').toLowerCase();
+    const initialMode = params.get('mode') || (['demo', 'live', 'driver'].includes(hashMode) ? hashMode : 'demo');
+    if (initialMode !== 'demo') {
+        switchMode(initialMode);
+    }
 });
 
 window.addEventListener('resize', () => {
     vehicles.forEach(v => {
+        if (!roadEl.clientWidth) return;
         v.roadWidth = roadEl.clientWidth;
         v.roadHeight = roadEl.clientHeight;
-        const laneWidth = v.roadWidth / 4;
-        v.targetX = v.info.lane * laneWidth + (laneWidth / 2) - 20;
+        v.targetX = v.computeTargetX();
         v.detectionY = v.roadHeight * CONFIG.detectionLinePercent;
         v.sortedY = v.roadHeight * CONFIG.sortedZonePercent;
-        if (v.detected) v.element.style.left = v.targetX + 'px';
+        if (v.sorted) {
+            v.x = v.targetX;
+            v.element.style.left = v.x + 'px';
+        }
     });
 });

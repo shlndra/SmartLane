@@ -12,6 +12,7 @@ let zoneCircle = null;
 let zoneLat = null;
 let zoneLng = null;
 let zoneRadius = 500;
+let zoneLanes = 4;
 let gpsWatchId = null;
 let userLat = null;
 let userLng = null;
@@ -22,43 +23,82 @@ let connectionMode = null; // 'socket' or 'firebase'
 
 let realVehicles = new Map();
 let liveStats = { total: 0, detected: 0, sorted: 0, passed: 0 };
-let liveTypeCounts = { bike: 0, car: 0, van: 0, truck: 0 };
+let liveClassCounts = { small: 0, medium: 0, large: 0, heavy: 0 };
+
+const CATEGORY_COLORS = {
+    small: '#2e7d32',
+    medium: '#1565c0',
+    large: '#e65100',
+    heavy: '#b71c1c',
+};
 
 const _LIVE_VEHICLE_TYPES = {
     // Small
-    cycle:     { emoji: '🚲', label: 'Bicycle',     lane: 1, color: '#2e7d32' },
-    escooter:  { emoji: '🛴', label: 'E-Scooter',   lane: 1, color: '#2e7d32' },
-    bike:      { emoji: '🏍️', label: 'Motorcycle',  lane: 1, color: '#2e7d32' },
-    scooty:    { emoji: '🛵', label: 'Scooty',      lane: 1, color: '#2e7d32' },
+    cycle:     { emoji: '🚲', label: 'Bicycle',     category: 'small',  color: '#2e7d32' },
+    escooter:  { emoji: '🛴', label: 'E-Scooter',   category: 'small',  color: '#2e7d32' },
+    bike:      { emoji: '🏍️', label: 'Motorcycle',  category: 'small',  color: '#2e7d32' },
+    scooty:    { emoji: '🛵', label: 'Scooty',      category: 'small',  color: '#2e7d32' },
     // Medium
-    auto:      { emoji: '🛺', label: 'Auto',        lane: 2, color: '#1565c0' },
-    erickshaw: { emoji: '🔋', label: 'E-Rickshaw',  lane: 2, color: '#1565c0' },
-    car:       { emoji: '🚗', label: 'Car',         lane: 2, color: '#1565c0' },
-    taxi:      { emoji: '🚕', label: 'Taxi',        lane: 2, color: '#1565c0' },
-    suv:       { emoji: '🚙', label: 'SUV',         lane: 2, color: '#1565c0' },
+    auto:      { emoji: '🛺', label: 'Auto',        category: 'medium', color: '#1565c0' },
+    erickshaw: { emoji: '🔋', label: 'E-Rickshaw',  category: 'medium', color: '#1565c0' },
+    car:       { emoji: '🚗', label: 'Car',         category: 'medium', color: '#1565c0' },
+    taxi:      { emoji: '🚕', label: 'Taxi',        category: 'medium', color: '#1565c0' },
+    suv:       { emoji: '🚙', label: 'SUV',         category: 'medium', color: '#1565c0' },
     // Large
-    van:       { emoji: '🚐', label: 'Van',         lane: 3, color: '#e65100' },
-    minibus:   { emoji: '🚌', label: 'Mini Bus',    lane: 3, color: '#e65100' },
-    ambulance: { emoji: '🚑', label: 'Ambulance',   lane: 3, color: '#e65100' },
-    pickup:    { emoji: '🛻', label: 'Pickup',      lane: 3, color: '#e65100' },
+    van:       { emoji: '🚐', label: 'Van',         category: 'large',  color: '#e65100' },
+    minibus:   { emoji: '🚌', label: 'Mini Bus',    category: 'large',  color: '#e65100' },
+    ambulance: { emoji: '🚑', label: 'Ambulance',   category: 'large',  color: '#e65100' },
+    pickup:    { emoji: '🛻', label: 'Pickup',      category: 'large',  color: '#e65100' },
     // Heavy
-    bus:       { emoji: '🚌', label: 'Bus',         lane: 4, color: '#b71c1c' },
-    truck:     { emoji: '🚛', label: 'Truck',       lane: 4, color: '#b71c1c' },
-    tractor:   { emoji: '🚜', label: 'Tractor',     lane: 4, color: '#b71c1c' },
-    tanker:    { emoji: '🛢️', label: 'Tanker',      lane: 4, color: '#b71c1c' },
-    trailer:   { emoji: '🚛', label: 'Trailer',     lane: 4, color: '#b71c1c' },
+    bus:       { emoji: '🚌', label: 'Bus',         category: 'heavy',  color: '#b71c1c' },
+    truck:     { emoji: '🚛', label: 'Truck',       category: 'heavy',  color: '#b71c1c' },
+    tractor:   { emoji: '🚜', label: 'Tractor',     category: 'heavy',  color: '#b71c1c' },
+    tanker:    { emoji: '🛢️', label: 'Tanker',      category: 'heavy',  color: '#b71c1c' },
+    trailer:   { emoji: '🚛', label: 'Trailer',     category: 'heavy',  color: '#b71c1c' },
 };
 
-// Proxy so unknown/custom vehicle types get a sensible fallback
+function getLiveEffectiveLane(category, lanes = zoneLanes) {
+    if (lanes === 2) return (category === 'small' || category === 'medium') ? 1 : 2;
+    if (lanes === 3) {
+        if (category === 'small') return 1;
+        if (category === 'medium') return 2;
+        return 3;
+    }
+    const map4 = { small: 1, medium: 2, large: 3, heavy: 4 };
+    return map4[category] || 2;
+}
+
+function getLiveVehicleInfo(vehicleOrType) {
+    const isObj = typeof vehicleOrType === 'object' && vehicleOrType !== null;
+    const typeKey = isObj ? vehicleOrType.type : vehicleOrType;
+    const reg = _LIVE_VEHICLE_TYPES[typeKey];
+    const category = (reg && reg.category) || (isObj && vehicleOrType.category) || 'medium';
+    const color = CATEGORY_COLORS[category] || '#1565c0';
+    return {
+        emoji: (reg && reg.emoji) || (isObj && vehicleOrType.emoji) || '🚙',
+        label: (reg && reg.label) || (isObj && vehicleOrType.label) || typeKey || 'Vehicle',
+        category,
+        color,
+        lane: getLiveEffectiveLane(category, zoneLanes),
+    };
+}
+
+function escapeLiveHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+
+// Backwards-compatible Proxy
 const LIVE_VEHICLE_TYPES = new Proxy(_LIVE_VEHICLE_TYPES, {
     get(target, key) {
-        return target[key] || { emoji: '🚙', label: key, lane: 2, color: '#1565c0' };
+        return getLiveVehicleInfo(key);
     }
 });
 
 // ---- Map Vehicle Icons ----
-function createVehicleIcon(type, detected) {
-    const info = LIVE_VEHICLE_TYPES[type] || LIVE_VEHICLE_TYPES.car;
+function createVehicleIcon(vehicleOrType, detected) {
+    const info = getLiveVehicleInfo(vehicleOrType);
     const size = detected ? 40 : 34;
     const border = detected ? '3px solid #00d4ff' : '2px solid #fff';
     const shadow = detected
@@ -132,8 +172,8 @@ function initLiveMode() {
 
     setInterval(updateLiveDetection, 1000);
 
-    // Show driver link
-    const driverLink = window.location.origin + '/driver';
+    // Show unified single-URL driver link
+    const driverLink = window.location.origin + '/#driver';
     document.getElementById('driver-link').textContent = driverLink;
 }
 
@@ -163,13 +203,23 @@ function connectSocket() {
         removeRealVehicle(data.id);
         updateConnectedCount();
     });
+
+    dashSocket.on('zone:update', (data) => {
+        if (data && data.lat && (zoneLat === null || Math.abs(zoneLat - data.lat) > 0.00001 || Math.abs(zoneLng - data.lng) > 0.00001 || zoneRadius !== data.radius || zoneLanes !== (data.lanes || 4))) {
+            renderZoneOnMap(data.lat, data.lng, data.radius || 500, data.lanes || 4, false);
+        }
+    });
+
+    dashSocket.on('zone:removed', () => {
+        clearZoneFromMap();
+    });
 }
 
 // ============================================
 //  MODE 2: FIREBASE (Vercel Deployment)
 // ============================================
 function connectFirebase() {
-    firebase.initializeApp(firebaseConfig);
+    if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
     firebaseDB = firebase.database();
 
     const vehiclesRef = firebaseDB.ref('vehicles');
@@ -191,12 +241,16 @@ function connectFirebase() {
         updateConnectedCount();
     });
 
-    // Load existing zone
+    // Sync existing/remote zone across dashboards
     firebaseDB.ref('zone').on('value', (snap) => {
         const data = snap.val();
         if (data && data.lat) {
-            // Zone was set by another dashboard
-            // Don't override if we already have one
+            const incomingLanes = data.lanes || 4;
+            if (zoneLat === null || Math.abs(zoneLat - data.lat) > 0.00001 || Math.abs(zoneLng - data.lng) > 0.00001 || zoneRadius !== data.radius || zoneLanes !== incomingLanes) {
+                renderZoneOnMap(data.lat, data.lng, data.radius || 500, incomingLanes, false);
+            }
+        } else if (zoneLat !== null) {
+            clearZoneFromMap();
         }
     });
 }
@@ -207,30 +261,34 @@ function connectFirebase() {
 function addRealVehicle(id, data) {
     if (realVehicles.has(id)) return;
 
-    const info = LIVE_VEHICLE_TYPES[data.type] || LIVE_VEHICLE_TYPES.car;
+    const info = getLiveVehicleInfo(data);
 
     const vehicle = {
         id: id,
         type: data.type,
+        category: info.category,
+        label: info.label,
+        emoji: info.emoji,
         name: data.name || 'Driver',
         lat: data.lat,
         lng: data.lng,
         speed: data.speed || 0,
         marker: null,
         detected: false,
+        sorted: false,
         eta: null,
     };
 
     if (data.lat !== null && data.lat !== undefined) {
         vehicle.marker = L.marker([data.lat, data.lng], {
-            icon: createVehicleIcon(data.type, false),
+            icon: createVehicleIcon(vehicle, false),
             zIndexOffset: 500,
         }).addTo(map)
-          .bindPopup(`${info.emoji} <strong>${vehicle.name}</strong><br>Type: ${info.label} | Lane ${info.lane}`);
+          .bindPopup(`${info.emoji} <strong>${escapeLiveHtml(vehicle.name)}</strong><br>Type: ${escapeLiveHtml(info.label)} | Lane ${info.lane}`);
     }
 
     realVehicles.set(id, vehicle);
-    liveTypeCounts[data.type] = (liveTypeCounts[data.type] || 0) + 1;
+    liveClassCounts[info.category] = (liveClassCounts[info.category] || 0) + 1;
     liveStats.total++;
     updateLiveDashboard();
 }
@@ -244,21 +302,37 @@ function updateRealVehicle(id, data) {
         if (!vehicle) return;
     }
 
+    if (data.type && data.type !== vehicle.type) {
+        const oldCat = vehicle.category;
+        const nextInfo = getLiveVehicleInfo(data);
+        if (liveClassCounts[oldCat] > 0) liveClassCounts[oldCat]--;
+        liveClassCounts[nextInfo.category] = (liveClassCounts[nextInfo.category] || 0) + 1;
+        vehicle.type = data.type;
+        vehicle.category = nextInfo.category;
+        vehicle.label = nextInfo.label;
+        vehicle.emoji = nextInfo.emoji;
+        if (vehicle.marker) vehicle.marker.setIcon(createVehicleIcon(vehicle, vehicle.detected));
+    }
+
     vehicle.lat = data.lat;
     vehicle.lng = data.lng;
     vehicle.speed = data.speed || 0;
     if (data.name) vehicle.name = data.name;
+    if (data.category) vehicle.category = data.category;
+    if (data.label) vehicle.label = data.label;
+    if (data.emoji) vehicle.emoji = data.emoji;
 
-    const info = LIVE_VEHICLE_TYPES[data.type] || LIVE_VEHICLE_TYPES.car;
+    const info = getLiveVehicleInfo(vehicle);
 
-    if (vehicle.marker) {
+    if (vehicle.marker && data.lat !== null && data.lat !== undefined) {
         vehicle.marker.setLatLng([data.lat, data.lng]);
-    } else if (data.lat !== null) {
+        vehicle.marker.setPopupContent(`${info.emoji} <strong>${escapeLiveHtml(vehicle.name)}</strong><br>Type: ${escapeLiveHtml(info.label)} | Lane ${info.lane}`);
+    } else if (data.lat !== null && data.lat !== undefined) {
         vehicle.marker = L.marker([data.lat, data.lng], {
-            icon: createVehicleIcon(data.type, vehicle.detected),
+            icon: createVehicleIcon(vehicle, vehicle.detected),
             zIndexOffset: 500,
         }).addTo(map)
-          .bindPopup(`${info.emoji} <strong>${vehicle.name}</strong><br>Type: ${info.label} | Lane ${info.lane}`);
+          .bindPopup(`${info.emoji} <strong>${escapeLiveHtml(vehicle.name)}</strong><br>Type: ${escapeLiveHtml(info.label)} | Lane ${info.lane}`);
     }
 
     updateLiveDashboard();
@@ -269,7 +343,7 @@ function removeRealVehicle(id) {
     if (!vehicle) return;
 
     if (vehicle.marker && map.hasLayer(vehicle.marker)) map.removeLayer(vehicle.marker);
-    if (liveTypeCounts[vehicle.type] > 0) liveTypeCounts[vehicle.type]--;
+    if (liveClassCounts[vehicle.category] > 0) liveClassCounts[vehicle.category]--;
     liveStats.passed++;
 
     realVehicles.delete(id);
@@ -278,11 +352,18 @@ function removeRealVehicle(id) {
 
 // ---- Detection Zone Logic ----
 function updateLiveDetection() {
-    if (zoneLat === null) return;
+    if (zoneLat === null) {
+        liveStats.detected = 0;
+        liveStats.sorted = 0;
+        return;
+    }
 
     let detectedCount = 0;
+    let sortedCount = 0;
+    const innerSortedRadius = Math.max(60, zoneRadius * 0.25);
+
     realVehicles.forEach((vehicle) => {
-        if (!vehicle.lat) return;
+        if (vehicle.lat === null || vehicle.lat === undefined) return;
 
         const dist = haversineDistance(vehicle.lat, vehicle.lng, zoneLat, zoneLng);
         const wasDetected = vehicle.detected;
@@ -290,23 +371,28 @@ function updateLiveDetection() {
         if (dist <= zoneRadius) {
             vehicle.detected = true;
             detectedCount++;
-            vehicle.eta = vehicle.speed > 0
+            vehicle.sorted = dist <= innerSortedRadius;
+            if (vehicle.sorted) sortedCount++;
+
+            vehicle.eta = vehicle.speed > 1
                 ? Math.max(0, Math.round(dist / (vehicle.speed / 3.6)))
                 : Math.round(dist / 10);
 
             if (!wasDetected && vehicle.marker) {
-                vehicle.marker.setIcon(createVehicleIcon(vehicle.type, true));
+                vehicle.marker.setIcon(createVehicleIcon(vehicle, true));
             }
         } else {
             vehicle.detected = false;
+            vehicle.sorted = false;
             vehicle.eta = null;
             if (wasDetected && vehicle.marker) {
-                vehicle.marker.setIcon(createVehicleIcon(vehicle.type, false));
+                vehicle.marker.setIcon(createVehicleIcon(vehicle, false));
             }
         }
     });
 
     liveStats.detected = detectedCount;
+    liveStats.sorted = sortedCount;
     updateLiveDashboard();
 }
 
@@ -370,9 +456,33 @@ function onGPSPosition(lat, lng) {
 }
 
 // ---- Zone Management ----
-function placeZone(lat, lng) {
+function syncZoneButtons(radius, lanes) {
+    const slider = document.getElementById('radius-slider');
+    const rLabel = document.getElementById('radius-label');
+    if (slider) slider.value = radius;
+    if (rLabel) rLabel.textContent = radius + 'm';
+
+    document.querySelectorAll('[data-live-lanes]').forEach(btn => {
+        btn.classList.toggle('active', parseInt(btn.dataset.liveLanes) === lanes);
+    });
+}
+
+function broadcastZone() {
+    if (zoneLat === null) return;
+    const payload = { lat: zoneLat, lng: zoneLng, radius: zoneRadius, lanes: zoneLanes };
+    if (connectionMode === 'socket' && dashSocket) {
+        dashSocket.emit('zone:set', payload);
+    } else if (connectionMode === 'firebase' && firebaseDB) {
+        firebaseDB.ref('zone').set(payload);
+    }
+}
+
+function renderZoneOnMap(lat, lng, radius = zoneRadius, lanes = zoneLanes, shouldBroadcast = true) {
     zoneLat = lat;
     zoneLng = lng;
+    zoneRadius = radius;
+    zoneLanes = lanes;
+    syncZoneButtons(zoneRadius, zoneLanes);
 
     if (zoneMarker) map.removeLayer(zoneMarker);
     if (zoneCircle) map.removeLayer(zoneCircle);
@@ -385,7 +495,7 @@ function placeZone(lat, lng) {
 
     zoneMarker = L.marker([lat, lng], { icon: zoneIcon, zIndexOffset: 900 })
         .addTo(map)
-        .bindPopup('🏁 <strong>Zone / Checkpoint</strong><br>Vehicles sort into lanes here')
+        .bindPopup(`🏁 <strong>Zone / Checkpoint</strong><br>${zoneLanes}-Lane Road | Radius: ${zoneRadius}m`)
         .openPopup();
 
     zoneCircle = L.circle([lat, lng], {
@@ -395,22 +505,44 @@ function placeZone(lat, lng) {
 
     map.fitBounds(zoneCircle.getBounds().pad(0.3));
 
-    // Notify backend
-    if (connectionMode === 'socket' && dashSocket) {
-        dashSocket.emit('zone:set', { lat, lng, radius: zoneRadius });
-    } else if (connectionMode === 'firebase' && firebaseDB) {
-        firebaseDB.ref('zone').set({ lat, lng, radius: zoneRadius });
-    }
+    if (shouldBroadcast) broadcastZone();
+    updateLiveDetection();
 }
 
-function liveRemoveZone() {
+function clearZoneFromMap() {
     if (zoneMarker) { map.removeLayer(zoneMarker); zoneMarker = null; }
     if (zoneCircle) { map.removeLayer(zoneCircle); zoneCircle = null; }
     zoneLat = null; zoneLng = null;
+    updateLiveDetection();
+    updateLiveDashboard();
+}
 
+function placeZone(lat, lng) {
+    renderZoneOnMap(lat, lng, zoneRadius, zoneLanes, true);
+}
+
+function liveRemoveZone() {
+    clearZoneFromMap();
     if (connectionMode === 'socket' && dashSocket) dashSocket.emit('zone:remove');
     else if (connectionMode === 'firebase' && firebaseDB) firebaseDB.ref('zone').remove();
+}
 
+function liveUpdateLanes(lanes) {
+    zoneLanes = lanes;
+    syncZoneButtons(zoneRadius, zoneLanes);
+
+    // Refresh marker popups & dashboard lane numbers
+    realVehicles.forEach((vehicle) => {
+        const info = getLiveVehicleInfo(vehicle);
+        if (vehicle.marker) {
+            vehicle.marker.setPopupContent(`${info.emoji} <strong>${escapeLiveHtml(vehicle.name)}</strong><br>Type: ${escapeLiveHtml(info.label)} | Lane ${info.lane}`);
+        }
+    });
+    if (zoneMarker) {
+        zoneMarker.setPopupContent(`🏁 <strong>Zone / Checkpoint</strong><br>${zoneLanes}-Lane Road | Radius: ${zoneRadius}m`);
+    }
+
+    broadcastZone();
     updateLiveDashboard();
 }
 
@@ -421,10 +553,11 @@ function liveUpdateRadius(val) {
         zoneCircle.setRadius(zoneRadius);
         map.fitBounds(zoneCircle.getBounds().pad(0.3));
     }
-    if (zoneLat !== null) {
-        if (connectionMode === 'socket' && dashSocket) dashSocket.emit('zone:set', { lat: zoneLat, lng: zoneLng, radius: zoneRadius });
-        else if (connectionMode === 'firebase' && firebaseDB) firebaseDB.ref('zone').set({ lat: zoneLat, lng: zoneLng, radius: zoneRadius });
+    if (zoneMarker) {
+        zoneMarker.setPopupContent(`🏁 <strong>Zone / Checkpoint</strong><br>${zoneLanes}-Lane Road | Radius: ${zoneRadius}m`);
     }
+    broadcastZone();
+    updateLiveDetection();
 }
 
 function liveCenterOnUser() {
@@ -432,12 +565,14 @@ function liveCenterOnUser() {
 }
 
 // ---- Copy Driver Link ----
-function copyDriverLink() {
-    const link = window.location.origin + '/driver';
+function copyDriverLink(btn) {
+    const link = window.location.origin + '/#driver';
+    const targetBtn = btn || document.querySelector('button[onclick*="copyDriverLink"]');
     navigator.clipboard.writeText(link).then(() => {
-        const btn = event.target;
-        btn.textContent = '✅ Copied!';
-        setTimeout(() => { btn.textContent = '📋 Copy Driver Link'; }, 2000);
+        if (targetBtn) {
+            targetBtn.textContent = '✅ Copied!';
+            setTimeout(() => { targetBtn.textContent = '📋 Copy Driver Link'; }, 2000);
+        }
     }).catch(() => prompt('Copy this link:', link));
 }
 
@@ -458,10 +593,10 @@ function updateLiveDashboard() {
     document.getElementById('live-stat-sorted').textContent = liveStats.sorted;
     document.getElementById('live-stat-passed').textContent = liveStats.passed;
 
-    document.getElementById('live-count-bike').textContent = liveTypeCounts.bike;
-    document.getElementById('live-count-car').textContent = liveTypeCounts.car;
-    document.getElementById('live-count-van').textContent = liveTypeCounts.van;
-    document.getElementById('live-count-truck').textContent = liveTypeCounts.truck;
+    document.getElementById('live-count-bike').textContent = liveClassCounts.small;
+    document.getElementById('live-count-car').textContent = liveClassCounts.medium;
+    document.getElementById('live-count-van').textContent = liveClassCounts.large;
+    document.getElementById('live-count-truck').textContent = liveClassCounts.heavy;
 
     const listEl = document.getElementById('live-vehicle-list');
     const approaching = [];
@@ -475,17 +610,17 @@ function updateLiveDashboard() {
         listEl.innerHTML = `<p class="empty-msg">✅ ${realVehicles.size} driver(s) online<br>None in detection range yet</p>`;
     } else {
         listEl.innerHTML = approaching
-            .sort((a, b) => (a.eta || 99) - (b.eta || 99))
+            .sort((a, b) => (a.eta ?? 99) - (b.eta ?? 99))
             .map(v => {
-                const vInfo = LIVE_VEHICLE_TYPES[v.type] || LIVE_VEHICLE_TYPES.car;
+                const vInfo = getLiveVehicleInfo(v);
                 return `
                 <div class="vl-item detected">
                     <span class="vl-emoji">${vInfo.emoji}</span>
                     <div class="vl-info">
-                        <div class="vl-type">${v.name}</div>
-                        <div class="vl-lane">→ Lane ${vInfo.lane} (${vInfo.label})</div>
+                        <div class="vl-type">${escapeLiveHtml(v.name)}</div>
+                        <div class="vl-lane">→ Lane ${vInfo.lane} (${escapeLiveHtml(vInfo.label)})</div>
                     </div>
-                    <span class="vl-eta">${v.eta !== null ? v.eta + 's' : '—'}</span>
+                    <span class="vl-eta">${v.sorted ? '✅' : (v.eta !== null ? v.eta + 's' : '—')}</span>
                 </div>`;
             }).join('');
     }

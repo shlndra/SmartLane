@@ -151,3 +151,45 @@
 .hub-roster-name { font-weight: 700; color: #fff; }
 .hub-roster-lane { font-size: 0.75rem; color: #00d4ff; }
 .hub-roster-dist { font-family: 'Courier New', monospace; font-size: 0.8rem; color: #aaa; }
+
+/* Custom vehicle row & road lanes control */
+.hub-custom-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.hub-custom-select {
+    padding: 10px;
+    border-radius: 8px;
+    background: #0f0f1a;
+    color: #fff;
+    border: 2px solid #9c27b0;
+    font-size: 0.85rem;
+    outline: none;
+}
+
+.hub-custom-btn {
+    background: #9c27b0;
+    padding: 10px 14px;
+    margin: 0;
+    border-radius: 8px;
+    white-space: nowrap;
+}
+
+.hub-road-lanes-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 10px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    flex-wrap: wrap;
+}
+
+@media (max-width: 480px) {
+    .driver-hub-section { padding: 10px; }
+    .d-type-btn { padding: 10px 8px; font-size: 0.82rem; }
+}

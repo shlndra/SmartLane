@@ -47,17 +47,19 @@
         <!-- Road Visualization -->
         <section class="road-section">
             <div class="road-container">
-                <div class="zone-label">✅ SORTED ZONE</div>
-                <div class="lane-headers">
-                    <div class="lane-header bike-lane">🏍️ Bikes</div>
-                    <div class="lane-header car-lane">🚗 Cars</div>
-                    <div class="lane-header van-lane">🚐 Vans</div>
-                    <div class="lane-header truck-lane">🚛 Trucks</div>
+                <div class="zone-label">✅ SORTED CHECKPOINT ZONE</div>
+                <div class="lane-headers" id="demo-lane-headers">
+                    <div class="lane-header bike-lane">🏍️ L1: Small</div>
+                    <div class="lane-header car-lane">🚗 L2: Medium</div>
+                    <div class="lane-header van-lane">🚐 L3: Large</div>
+                    <div class="lane-header truck-lane">🚛 L4: Heavy</div>
                 </div>
                 <div id="road" class="road">
-                    <div class="lane-divider" style="left: 25%"></div>
-                    <div class="lane-divider" style="left: 50%"></div>
-                    <div class="lane-divider" style="left: 75%"></div>
+                    <div id="road-dividers">
+                        <div class="lane-divider" style="left: 25%"></div>
+                        <div class="lane-divider" style="left: 50%"></div>
+                        <div class="lane-divider" style="left: 75%"></div>
+                    </div>
                     <div class="sorted-zone"></div>
                     <div class="detection-line">
                         <span class="detection-label">📡 GPS DETECTION LINE — 30 SEC</span>
@@ -91,26 +93,26 @@
                 </div>
             </div>
             <div class="dash-card">
-                <h3>🏷️ By Type</h3>
+                <h3>🏷️ By Lane Class</h3>
                 <div class="type-counts">
                     <div class="type-row">
                         <span class="type-icon bike-bg">🏍️</span>
-                        <span class="type-name">Bikes</span>
+                        <span class="type-name">Small (2W)</span>
                         <span class="type-count" id="count-bike">0</span>
                     </div>
                     <div class="type-row">
                         <span class="type-icon car-bg">🚗</span>
-                        <span class="type-name">Cars</span>
+                        <span class="type-name">Medium (Car/Auto)</span>
                         <span class="type-count" id="count-car">0</span>
                     </div>
                     <div class="type-row">
                         <span class="type-icon van-bg">🚐</span>
-                        <span class="type-name">Vans</span>
+                        <span class="type-name">Large (Van/LCV)</span>
                         <span class="type-count" id="count-van">0</span>
                     </div>
                     <div class="type-row">
                         <span class="type-icon truck-bg">🚛</span>
-                        <span class="type-name">Trucks</span>
+                        <span class="type-name">Heavy (Truck/Bus)</span>
                         <span class="type-count" id="count-truck">0</span>
                     </div>
                 </div>
@@ -132,6 +134,14 @@
                         <label>Speed:</label>
                         <input type="range" id="speed-slider" min="1" max="5" value="2" oninput="updateSpeed(this.value)">
                         <span id="speed-label">2x</span>
+                    </div>
+                    <div class="control-row">
+                        <label>Lanes:</label>
+                        <div class="lane-count-group">
+                            <button class="lane-count-btn active" data-demo-lanes="4" onclick="setDemoLanes(4)">4</button>
+                            <button class="lane-count-btn" data-demo-lanes="3" onclick="setDemoLanes(3)">3</button>
+                            <button class="lane-count-btn" data-demo-lanes="2" onclick="setDemoLanes(2)">2</button>
+                        </div>
                     </div>
                     <p class="control-hint">Or spawn specific vehicle:</p>
                     <div class="control-row add-buttons" style="flex-wrap:wrap;gap:4px;">
@@ -198,26 +208,26 @@
             </div>
 
             <div class="dash-card">
-                <h3>🏷️ By Type</h3>
+                <h3>🏷️ By Lane Class</h3>
                 <div class="type-counts">
                     <div class="type-row">
                         <span class="type-icon bike-bg">🏍️</span>
-                        <span class="type-name">Bikes</span>
+                        <span class="type-name">Small (2W)</span>
                         <span class="type-count" id="live-count-bike">0</span>
                     </div>
                     <div class="type-row">
                         <span class="type-icon car-bg">🚗</span>
-                        <span class="type-name">Cars</span>
+                        <span class="type-name">Medium (Car/Auto)</span>
                         <span class="type-count" id="live-count-car">0</span>
                     </div>
                     <div class="type-row">
                         <span class="type-icon van-bg">🚐</span>
-                        <span class="type-name">Vans</span>
+                        <span class="type-name">Large (Van/LCV)</span>
                         <span class="type-count" id="live-count-van">0</span>
                     </div>
                     <div class="type-row">
                         <span class="type-icon truck-bg">🚛</span>
-                        <span class="type-name">Trucks</span>
+                        <span class="type-name">Heavy (Truck/Bus)</span>
                         <span class="type-count" id="live-count-truck">0</span>
                     </div>
                 </div>
@@ -233,18 +243,27 @@
             <div class="dash-card">
                 <h3>📱 Connect Drivers</h3>
                 <div class="controls">
-                    <p class="control-hint" style="color:#00d4ff;font-size:0.8rem;">Share this link with drivers:</p>
+                    <p class="control-hint" style="color:#00d4ff;font-size:0.8rem;">Share this single app link with drivers:</p>
                     <div class="share-link-box" id="share-link-box" style="background:#0f0f1a;padding:10px;border-radius:8px;text-align:center;margin:6px 0;">
                         <code id="driver-link" style="color:#4caf50;font-size:0.75rem;word-break:break-all;">Loading...</code>
                     </div>
-                    <button class="btn btn-primary" style="width:100%" onclick="copyDriverLink()">📋 Copy Driver Link</button>
+                    <button class="btn btn-primary" style="width:100%" onclick="copyDriverLink(this)">📋 Copy Driver Link</button>
                     <div class="control-row" style="margin-top:8px;">
                         <span id="connected-count" style="font-size:0.8rem;color:#4caf50;">0 drivers connected</span>
                     </div>
                     <hr style="border-color:#333;margin:10px 0;">
                     <div class="control-row">
                         <button class="btn btn-danger" style="flex:1" onclick="liveRemoveZone()">✕ Remove Zone</button>
-                        <button class="btn" style="background:#16213e;flex:1;" onclick="liveCenterOnUser()">📍 My Location</button>
+                        <button class="btn" style="background:#16213e;border:1px solid #2b3a67;flex:1;" onclick="liveCenterOnUser()">📍 My Location</button>
+                    </div>
+                    <p class="control-hint">Checkpoint physical road lanes:</p>
+                    <div class="control-row">
+                        <label>Lanes:</label>
+                        <div class="lane-count-group">
+                            <button class="lane-count-btn active" data-live-lanes="4" onclick="liveUpdateLanes(4)">4</button>
+                            <button class="lane-count-btn" data-live-lanes="3" onclick="liveUpdateLanes(3)">3</button>
+                            <button class="lane-count-btn" data-live-lanes="2" onclick="liveUpdateLanes(2)">2</button>
+                        </div>
                     </div>
                     <p class="control-hint">Zone radius (detection range):</p>
                     <div class="control-row">
@@ -341,16 +360,16 @@
                     </div>
 
                     <!-- CUSTOM VEHICLE -->
-                    <p style="color:#9c27b0;font-size:0.75rem;font-weight:700;margin:12px 0 4px;">🟣 CUSTOM — Can't find your vehicle?</p>
-                    <div style="display:flex;gap:6px;align-items:center;">
-                        <input type="text" id="hub-custom-name" class="hub-input" style="margin:0;flex:1;" placeholder="e.g. JCB, Crane, Bullock Cart...">
-                        <select id="hub-custom-size" style="padding:10px;border-radius:8px;background:#0f0f1a;color:#fff;border:2px solid #9c27b0;font-size:0.85rem;">
+                    <p style="color:#c084fc;font-size:0.75rem;font-weight:700;margin:12px 0 4px;">🟣 CUSTOM — Can't find your vehicle?</p>
+                    <div class="hub-custom-row">
+                        <input type="text" id="hub-custom-name" class="hub-input" style="margin:0;flex:1;min-width:140px;" placeholder="e.g. JCB, Crane, Bullock Cart...">
+                        <select id="hub-custom-size" class="hub-custom-select">
                             <option value="small">Small</option>
                             <option value="medium" selected>Medium</option>
                             <option value="large">Large</option>
                             <option value="heavy">Heavy</option>
                         </select>
-                        <button class="d-type-btn" style="background:#9c27b0;padding:10px 14px;margin:0;border-radius:8px;" onclick="hubSelectCustom()">
+                        <button class="d-type-btn hub-custom-btn" onclick="hubSelectCustom()">
                             ➕ Add
                         </button>
                     </div>
@@ -361,6 +380,14 @@
                 </div>
                 <!-- 2. BIG LANE INSTRUCTION (Always visible after selecting vehicle) -->
                 <div class="hub-card" id="hub-lane-card" style="display:none;">
+                    <div class="hub-road-lanes-bar">
+                        <span id="hub-lanes-source-label" style="font-size:0.75rem;color:#94a3b8;">🛣️ Road Lanes:</span>
+                        <div class="lane-count-group" style="max-width:190px;">
+                            <button class="lane-count-btn active" data-hub-lanes="4" onclick="hubSetRoadLanes(4, true)">4 Lanes</button>
+                            <button class="lane-count-btn" data-hub-lanes="3" onclick="hubSetRoadLanes(3, true)">3 Lanes</button>
+                            <button class="lane-count-btn" data-hub-lanes="2" onclick="hubSetRoadLanes(2, true)">2 Lanes</button>
+                        </div>
+                    </div>
                     <div id="hub-lane-instruction" style="text-align:center;padding:10px 0;">
                         <!-- Filled by JS -->
                     </div>
@@ -382,12 +409,12 @@
                     <p id="hub-distance-hint" style="font-size:0.8rem; color:#b2dfdb;">Approaching zone</p>
                 </div>
 
-                <!-- 5. Driver Mini Radar Map (secondary, collapsed by default on mobile) -->
+                <!-- 5. Driver Mini Radar Map (secondary, collapsible) -->
                 <div class="hub-card">
-                    <h2 onclick="document.getElementById('hub-map').style.display = document.getElementById('hub-map').style.display === 'none' ? 'block' : 'none'; setTimeout(()=>{ if(hubMap) hubMap.invalidateSize(); }, 100);" style="cursor:pointer;">
+                    <h2 onclick="hubToggleRadarMap()" style="cursor:pointer;margin-bottom:4px;">
                         <span>🗺️ Road Radar Map</span>
                         <span id="hub-radar-count" style="font-size:0.75rem; background:#0f1424; padding:3px 8px; border-radius:6px; color:#4caf50;">0 nearby</span>
-                        <span style="font-size:0.7rem;color:#888;margin-left:auto;">▼ tap to toggle</span>
+                        <span id="hub-radar-toggle-label" style="font-size:0.72rem;color:#94a3b8;margin-left:auto;">▲ Hide</span>
                     </h2>
                     <div id="hub-map" class="hub-radar-map"></div>
                 </div>

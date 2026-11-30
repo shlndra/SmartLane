@@ -40,17 +40,56 @@ const VEHICLE_REGISTRY = {
     trailer:    { emoji: '🚛', label: 'Trailer/18-Wheeler', category: 'heavy' },
 };
 
-// Helper: get lane info for any vehicle type (including custom)
-function getVehicleLaneInfo(type) {
-    const reg = VEHICLE_REGISTRY[type];
-    if (reg) {
-        const cat = LANE_CATEGORIES[reg.category];
-        return { lane: cat.lane, name: cat.name, color: cat.color, emoji: reg.emoji, label: reg.label, category: reg.category };
+let hubRoadLanes = 4;
+let hubCustomCategory = 'medium';
+
+function hubEscapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+}
+
+function getAdaptiveLaneMeta(category, lanes = hubRoadLanes) {
+    if (lanes === 2) {
+        if (category === 'small' || category === 'medium') {
+            return { lane: 1, name: 'Lane 1 (Light & Fast)', color: '#1565c0', posName: 'LEFT / FAST LANE' };
+        }
+        return { lane: 2, name: 'Lane 2 (Large & Heavy)', color: '#b71c1c', posName: 'RIGHT / HEAVY LANE' };
     }
-    // Custom vehicle — default to medium
-    const customCat = hubCustomCategory || 'medium';
-    const cat = LANE_CATEGORIES[customCat];
-    return { lane: cat.lane, name: cat.name, color: cat.color, emoji: '🚙', label: type, category: customCat };
+    if (lanes === 3) {
+        if (category === 'small')  return { lane: 1, name: 'Lane 1 (Small)',         color: '#2e7d32', posName: 'LEFT LANE' };
+        if (category === 'medium') return { lane: 2, name: 'Lane 2 (Medium)',        color: '#1565c0', posName: 'MIDDLE LANE' };
+        return { lane: 3, name: 'Lane 3 (Large & Heavy)', color: '#b71c1c', posName: 'RIGHT LANE' };
+    }
+    const meta4 = {
+        small:  { lane: 1, name: 'Lane 1 (Small)',  color: '#2e7d32', posName: 'LEFT LANE' },
+        medium: { lane: 2, name: 'Lane 2 (Medium)', color: '#1565c0', posName: 'CENTER-LEFT LANE' },
+        large:  { lane: 3, name: 'Lane 3 (Large)',  color: '#e65100', posName: 'CENTER-RIGHT LANE' },
+        heavy:  { lane: 4, name: 'Lane 4 (Heavy)',  color: '#b71c1c', posName: 'RIGHT LANE' },
+    };
+    return meta4[category] || meta4.medium;
+}
+
+// Helper: get lane info for any vehicle type or remote vehicle payload (including custom)
+function getVehicleLaneInfo(typeOrData) {
+    const isObj = typeof typeOrData === 'object' && typeOrData !== null;
+    const typeKey = isObj ? typeOrData.type : typeOrData;
+    const reg = VEHICLE_REGISTRY[typeKey];
+
+    const category = (reg && reg.category) || (isObj && typeOrData.category) || hubCustomCategory || 'medium';
+    const emoji = (reg && reg.emoji) || (isObj && typeOrData.emoji) || '🚙';
+    const label = (reg && reg.label) || (isObj && typeOrData.label) || typeKey || 'Vehicle';
+    const laneMeta = getAdaptiveLaneMeta(category, hubRoadLanes);
+
+    return {
+        lane: laneMeta.lane,
+        name: laneMeta.name,
+        color: laneMeta.color,
+        posName: laneMeta.posName,
+        emoji,
+        label,
+        category
+    };
 }
 
 // Backwards compat
@@ -60,14 +99,14 @@ const HUB_LANE_MAP = new Proxy({}, {
     }
 });
 
-let hubCustomCategory = 'medium';
-
 let hubMap = null;
 let hubMyMarker = null;
 let hubZoneCircle = null;
 let hubSelectedType = null;
 let hubSharing = false;
 let hubGpsWatchId = null;
+let hubSocket = null;
+let hubBackend = null; // 'socket' or 'firebase'
 let hubDriverId = 'driver_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
 let hubMyLat = null;
 let hubMyLng = null;
@@ -99,7 +138,26 @@ function initDriverHub() {
 }
 
 function setupHubRealtime() {
-    if (typeof firebase !== 'undefined' && typeof firebaseConfig !== 'undefined' && firebaseConfig.apiKey !== 'YOUR_API_KEY') {
+    if (typeof io !== 'undefined') {
+        hubBackend = 'socket';
+        hubSocket = io(window.location.origin, { query: { role: 'driver' } });
+        hubSocket.on('driver:registered', (data) => {
+            if (data && data.id) hubDriverId = data.id;
+        });
+        hubSocket.on('zone:update', (z) => updateHubZone(z));
+        hubSocket.on('zone:removed', () => clearHubZone());
+        hubSocket.on('vehicles:all', (list) => {
+            list.forEach(v => { if (v.id !== hubDriverId) updateHubOtherVehicle(v.id, v); });
+        });
+        hubSocket.on('vehicle:joined', (v) => {
+            if (v.id !== hubDriverId) updateHubOtherVehicle(v.id, v);
+        });
+        hubSocket.on('vehicle:update', (v) => {
+            if (v.id !== hubDriverId) updateHubOtherVehicle(v.id, v);
+        });
+        hubSocket.on('vehicle:left', (data) => removeHubOtherVehicle(data.id));
+    } else if (typeof firebase !== 'undefined' && typeof firebaseConfig !== 'undefined' && firebaseConfig.apiKey !== 'YOUR_API_KEY') {
+        hubBackend = 'firebase';
         if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
         const db = firebase.database();
 
@@ -126,17 +184,42 @@ function setupHubRealtime() {
         });
 
         db.ref('vehicles/' + hubDriverId).onDisconnect().remove();
-    } else if (typeof io !== 'undefined') {
-        const s = io(window.location.origin, { query: { role: 'driver' } });
-        s.on('zone:update', (z) => updateHubZone(z));
-        s.on('zone:removed', () => clearHubZone());
-        s.on('vehicles:all', (list) => {
-            list.forEach(v => { if (v.id !== hubDriverId) updateHubOtherVehicle(v.id, v); });
-        });
-        s.on('vehicle:update', (v) => {
-            if (v.id !== hubDriverId) updateHubOtherVehicle(v.id, v);
-        });
-        s.on('vehicle:left', (data) => removeHubOtherVehicle(data.id));
+    }
+}
+
+function hubSetRoadLanes(lanes, isManual = true) {
+    hubRoadLanes = lanes;
+    document.querySelectorAll('[data-hub-lanes]').forEach(btn => {
+        btn.classList.toggle('active', parseInt(btn.dataset.hubLanes) === lanes);
+    });
+    const sourceLabel = document.getElementById('hub-lanes-source-label');
+    if (sourceLabel) {
+        sourceLabel.textContent = (!isManual && hubCurrentZone)
+            ? `📡 Checkpoint (${lanes} Lanes):`
+            : `🛣️ Road Lanes:`;
+    }
+
+    if (hubSelectedType) {
+        const info = getVehicleLaneInfo(hubSelectedType);
+        const btn = document.getElementById('hub-start-btn');
+        if (btn && !hubSharing) {
+            btn.textContent = `📡 Drive as ${info.emoji} ${info.label} → ${info.name}`;
+        }
+        showLaneInstruction(info);
+    }
+    if (hubMyLat && hubMyLng) checkHubZoneProximity(hubMyLat, hubMyLng);
+    renderHubRoster();
+}
+
+function hubToggleRadarMap() {
+    const mapEl = document.getElementById('hub-map');
+    const lbl = document.getElementById('hub-radar-toggle-label');
+    if (!mapEl) return;
+    const isHidden = mapEl.style.display === 'none';
+    mapEl.style.display = isHidden ? 'block' : 'none';
+    if (lbl) lbl.textContent = isHidden ? '▲ Hide' : '▼ Show';
+    if (isHidden && hubMap) {
+        setTimeout(() => hubMap.invalidateSize(), 100);
     }
 }
 
@@ -149,7 +232,9 @@ function hubSelectType(type) {
     const info = getVehicleLaneInfo(type);
     const btn = document.getElementById('hub-start-btn');
     btn.disabled = false;
-    btn.textContent = `📡 Drive as ${info.emoji} ${info.label} → ${info.name}`;
+    if (!hubSharing) {
+        btn.textContent = `📡 Drive as ${info.emoji} ${info.label} → ${info.name}`;
+    }
 
     // Show lane instruction immediately
     showLaneInstruction(info);
@@ -163,12 +248,12 @@ function hubSelectCustom() {
     if (!customName) {
         nameInput.style.borderColor = '#ff5252';
         nameInput.placeholder = '⚠️ Enter your vehicle name first!';
-        setTimeout(() => { nameInput.style.borderColor = '#9c27b0'; nameInput.placeholder = 'e.g. JCB, Crane, Bullock Cart...'; }, 2000);
+        setTimeout(() => { nameInput.style.borderColor = '#333'; nameInput.placeholder = 'e.g. JCB, Crane, Bullock Cart...'; }, 2000);
         return;
     }
 
     // Register custom vehicle dynamically
-    const customKey = customName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const customKey = customName.toLowerCase().replace(/[^a-z0-9]/g, '') || ('custom_' + Date.now());
     hubCustomCategory = sizeSelect.value;
 
     VEHICLE_REGISTRY[customKey] = {
@@ -177,18 +262,23 @@ function hubSelectCustom() {
         category: hubCustomCategory
     };
 
-    // Clear all selections and highlight the custom
+    // Clear all preset button selections
     document.querySelectorAll('.d-type-btn').forEach(b => b.classList.remove('selected'));
 
     hubSelectedType = customKey;
     const info = getVehicleLaneInfo(customKey);
     const btn = document.getElementById('hub-start-btn');
     btn.disabled = false;
-    btn.textContent = `📡 Drive as 🚙 ${customName} → ${info.name}`;
+    if (!hubSharing) {
+        btn.textContent = `📡 Drive as ${info.emoji} ${info.label} → ${info.name}`;
+    }
+
+    // Immediately show lane instructions & traffic bars
+    showLaneInstruction(info);
 
     nameInput.value = '';
     nameInput.style.borderColor = '#4caf50';
-    setTimeout(() => { nameInput.style.borderColor = '#9c27b0'; }, 1500);
+    setTimeout(() => { nameInput.style.borderColor = '#333'; }, 1500);
 }
 
 function hubToggleDriving() {
@@ -204,21 +294,33 @@ function hubStartDriving() {
     }
 
     const name = document.getElementById('hub-driver-name').value.trim() || 'Driver ' + Math.floor(Math.random() * 800 + 100);
+    const info = getVehicleLaneInfo(hubSelectedType);
 
     hubSharing = true;
     const btn = document.getElementById('hub-start-btn');
     btn.textContent = '⏹ Stop Driving & Leave Road';
     btn.classList.add('sharing');
 
-    // Send initial registration to Firebase
-    if (typeof firebase !== 'undefined' && firebase.apps.length) {
+    // Send initial registration to active backend
+    if (hubBackend === 'firebase' && typeof firebase !== 'undefined' && firebase.apps.length) {
         firebase.database().ref('vehicles/' + hubDriverId).set({
             name: name,
             type: hubSelectedType,
+            category: info.category,
+            label: info.label,
+            emoji: info.emoji,
             lat: null,
             lng: null,
             speed: 0,
             timestamp: Date.now()
+        });
+    } else if (hubBackend === 'socket' && hubSocket) {
+        hubSocket.emit('driver:register', {
+            name: name,
+            type: hubSelectedType,
+            category: info.category,
+            label: info.label,
+            emoji: info.emoji
         });
     }
 
@@ -236,17 +338,20 @@ function hubStopDriving() {
         hubGpsWatchId = null;
     }
 
-    if (hubMyMarker && hubMap.hasLayer(hubMyMarker)) {
+    if (hubMyMarker && hubMap && hubMap.hasLayer(hubMyMarker)) {
         hubMap.removeLayer(hubMyMarker);
         hubMyMarker = null;
     }
 
-    if (typeof firebase !== 'undefined' && firebase.apps.length) {
+    if (hubBackend === 'firebase' && typeof firebase !== 'undefined' && firebase.apps.length) {
         firebase.database().ref('vehicles/' + hubDriverId).remove();
+    } else if (hubBackend === 'socket' && hubSocket) {
+        hubSocket.emit('driver:leave');
     }
 
+    const info = getVehicleLaneInfo(hubSelectedType);
     const btn = document.getElementById('hub-start-btn');
-    btn.textContent = `📡 Drive as ${HUB_LANE_MAP[hubSelectedType].emoji} ${hubSelectedType.toUpperCase()}`;
+    btn.textContent = `📡 Drive as ${info.emoji} ${info.label} → ${info.name}`;
     btn.classList.remove('sharing');
 
     document.getElementById('hub-zone-alert').classList.remove('visible');
@@ -260,25 +365,35 @@ function hubOnGPS(pos) {
     hubMyLng = pos.coords.longitude;
     const speed = pos.coords.speed ? (pos.coords.speed * 3.6).toFixed(1) : 0;
     const heading = pos.coords.heading || 0;
+    const info = getVehicleLaneInfo(hubSelectedType);
 
-    // Send to Firebase
-    if (typeof firebase !== 'undefined' && firebase.apps.length) {
+    // Send GPS to active backend
+    if (hubBackend === 'firebase' && typeof firebase !== 'undefined' && firebase.apps.length) {
         firebase.database().ref('vehicles/' + hubDriverId).update({
             lat: hubMyLat,
             lng: hubMyLng,
             speed: parseFloat(speed),
             heading: heading,
+            category: info.category,
+            label: info.label,
+            emoji: info.emoji,
             timestamp: Date.now()
+        });
+    } else if (hubBackend === 'socket' && hubSocket) {
+        hubSocket.emit('driver:gps', {
+            lat: hubMyLat,
+            lng: hubMyLng,
+            speed: parseFloat(speed),
+            heading: heading
         });
     }
 
     // Update marker on mini radar
     if (hubMap) {
         if (!hubMyMarker) {
-            const laneInfo = HUB_LANE_MAP[hubSelectedType] || HUB_LANE_MAP.car;
             const icon = L.divIcon({
                 className: 'hub-my-marker',
-                html: `<div style="background:${laneInfo.color};width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;border:3px solid #00d4ff;box-shadow:0 0 16px #00d4ff;">${laneInfo.emoji}</div>`,
+                html: `<div style="background:${info.color};width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;border:3px solid #00d4ff;box-shadow:0 0 16px #00d4ff;">${info.emoji}</div>`,
                 iconSize: [36, 36],
                 iconAnchor: [18, 18]
             });
@@ -296,6 +411,9 @@ function hubOnGPS(pos) {
 let hubCurrentZone = null;
 function updateHubZone(zone) {
     hubCurrentZone = zone;
+    if (zone && zone.lanes) {
+        hubSetRoadLanes(parseInt(zone.lanes) || 4, false);
+    }
     if (hubMap) {
         if (hubZoneCircle) hubMap.removeLayer(hubZoneCircle);
         hubZoneCircle = L.circle([zone.lat, zone.lng], {
@@ -316,6 +434,8 @@ function clearHubZone() {
         hubMap.removeLayer(hubZoneCircle);
         hubZoneCircle = null;
     }
+    const sourceLabel = document.getElementById('hub-lanes-source-label');
+    if (sourceLabel) sourceLabel.textContent = '🛣️ Road Lanes:';
     document.getElementById('hub-zone-alert').classList.remove('visible');
 }
 
@@ -330,7 +450,7 @@ function checkHubZoneProximity(lat, lng) {
 
     if (dist <= hubCurrentZone.radius) {
         alertEl.classList.add('visible');
-        const target = HUB_LANE_MAP[hubSelectedType] || HUB_LANE_MAP.car;
+        const target = getVehicleLaneInfo(hubSelectedType || 'car');
         document.getElementById('hub-lane-title').textContent = `→ ${target.name}`;
         document.getElementById('hub-distance-hint').textContent = `Approaching Checkpoint (${dist}m away). Align into matching lane now!`;
     } else {
@@ -342,7 +462,7 @@ function updateHubOtherVehicle(id, data) {
     if (!data || data.lat === null || data.lat === undefined) return;
 
     let entry = hubOtherVehicles.get(id);
-    const laneInfo = HUB_LANE_MAP[data.type] || HUB_LANE_MAP.car;
+    const laneInfo = getVehicleLaneInfo(data);
 
     if (!entry) {
         const icon = L.divIcon({
@@ -353,12 +473,13 @@ function updateHubOtherVehicle(id, data) {
         });
         const marker = L.marker([data.lat, data.lng], { icon, zIndexOffset: 500 })
             .addTo(hubMap)
-            .bindPopup(`<strong>${data.name || 'Vehicle'}</strong><br>${laneInfo.name}`);
+            .bindPopup(`<strong>${hubEscapeHtml(data.name || 'Vehicle')}</strong><br>${hubEscapeHtml(laneInfo.name)}`);
 
         hubOtherVehicles.set(id, { data, marker });
     } else {
         entry.data = data;
         entry.marker.setLatLng([data.lat, data.lng]);
+        entry.marker.setPopupContent(`<strong>${hubEscapeHtml(data.name || 'Vehicle')}</strong><br>${hubEscapeHtml(laneInfo.name)}`);
     }
 
     renderHubRoster();
@@ -366,7 +487,7 @@ function updateHubOtherVehicle(id, data) {
 
 function removeHubOtherVehicle(id) {
     const entry = hubOtherVehicles.get(id);
-    if (entry && entry.marker && hubMap.hasLayer(entry.marker)) {
+    if (entry && entry.marker && hubMap && hubMap.hasLayer(entry.marker)) {
         hubMap.removeLayer(entry.marker);
     }
     hubOtherVehicles.delete(id);
@@ -381,7 +502,7 @@ function renderHubRoster() {
     renderLaneTrafficBars();
 
     const countBadge = document.getElementById('hub-radar-count');
-    if (countBadge) countBadge.textContent = `${hubOtherVehicles.size} vehicle(s) nearby`;
+    if (countBadge) countBadge.textContent = `${hubOtherVehicles.size} nearby`;
 
     if (!hubSharing && hubOtherVehicles.size === 0) {
         rosterEl.innerHTML = '<div style="color:#666;font-size:0.85rem;text-align:center;padding:12px 0;">No active vehicles currently online. Start driving to join!</div>';
@@ -391,13 +512,14 @@ function renderHubRoster() {
     const items = [];
 
     if (hubSharing) {
-        const myInfo = HUB_LANE_MAP[hubSelectedType] || HUB_LANE_MAP.car;
+        const myInfo = getVehicleLaneInfo(hubSelectedType || 'car');
+        const myName = hubEscapeHtml(document.getElementById('hub-driver-name').value || 'My Vehicle');
         items.push(`
             <div class="hub-roster-item self lane-${myInfo.lane}">
                 <div>
                     <span style="font-size:1.1rem;margin-right:6px;">${myInfo.emoji}</span>
-                    <span class="hub-roster-name">You (${document.getElementById('hub-driver-name').value || 'My Vehicle'})</span>
-                    <div class="hub-roster-lane">Target: ${myInfo.name}</div>
+                    <span class="hub-roster-name">You (${myName})</span>
+                    <div class="hub-roster-lane">Target: ${hubEscapeHtml(myInfo.name)}</div>
                 </div>
                 <span class="hub-roster-dist" style="color:#00d4ff;font-weight:700;">ACTIVE</span>
             </div>
@@ -406,7 +528,7 @@ function renderHubRoster() {
 
     hubOtherVehicles.forEach((entry) => {
         const v = entry.data;
-        const vInfo = HUB_LANE_MAP[v.type] || HUB_LANE_MAP.car;
+        const vInfo = getVehicleLaneInfo(v);
         let distStr = 'Online';
         if (hubMyLat && hubMyLng && v.lat && v.lng) {
             const d = Math.round(hubHaversine(hubMyLat, hubMyLng, v.lat, v.lng));
@@ -417,8 +539,8 @@ function renderHubRoster() {
             <div class="hub-roster-item lane-${vInfo.lane}">
                 <div>
                     <span style="font-size:1.1rem;margin-right:6px;">${vInfo.emoji}</span>
-                    <span class="hub-roster-name">${v.name || 'Vehicle'}</span>
-                    <div class="hub-roster-lane">Assigned: ${vInfo.name}</div>
+                    <span class="hub-roster-name">${hubEscapeHtml(v.name || 'Vehicle')}</span>
+                    <div class="hub-roster-lane">Assigned: ${hubEscapeHtml(vInfo.name)}</div>
                 </div>
                 <span class="hub-roster-dist">${distStr}</span>
             </div>
@@ -446,17 +568,16 @@ function showLaneInstruction(info) {
 
     card.style.display = 'block';
 
-    const laneColors = { 1: '#2e7d32', 2: '#1565c0', 3: '#e65100', 4: '#b71c1c' };
-    const laneColor = laneColors[info.lane] || '#1565c0';
-    const laneNames = { 1: 'LEFT LANE', 2: 'CENTER-LEFT LANE', 3: 'CENTER-RIGHT LANE', 4: 'RIGHT LANE' };
-    const posName = laneNames[info.lane] || 'LANE ' + info.lane;
+    const laneColor = info.color || '#1565c0';
+    const posName = info.posName || ('LANE ' + info.lane);
+    const laneSlots = Array.from({ length: hubRoadLanes }, (_, idx) => idx + 1);
 
     el.innerHTML = `
-        <div style="font-size:0.8rem;color:#888;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">
-            Your Vehicle: ${info.emoji} ${info.label}
+        <div style="font-size:0.8rem;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">
+            Your Vehicle: ${info.emoji} ${hubEscapeHtml(info.label)}
         </div>
         <div style="
-            font-size:2.2rem;
+            font-size:2rem;
             font-weight:900;
             color:#fff;
             background:${laneColor};
@@ -468,18 +589,18 @@ function showLaneInstruction(info) {
         ">
             🛣️ DRIVE IN LANE ${info.lane}
         </div>
-        <div style="font-size:1rem;color:#00d4ff;font-weight:700;margin-top:4px;">
-            ${posName} — ${info.name}
+        <div style="font-size:0.98rem;color:#00d4ff;font-weight:700;margin-top:4px;">
+            ${posName} — ${hubEscapeHtml(info.name)}
         </div>
         <div style="display:flex;justify-content:center;gap:8px;margin-top:12px;">
-            ${[1,2,3,4].map(n => `
+            ${laneSlots.map(n => `
                 <div style="
-                    width:50px;height:60px;
+                    width:${hubRoadLanes === 2 ? '80px' : '54px'};height:60px;
                     background:${n === info.lane ? laneColor : '#1a1a2e'};
                     border:2px solid ${n === info.lane ? '#fff' : '#333'};
                     border-radius:6px;
                     display:flex;flex-direction:column;align-items:center;justify-content:center;
-                    font-size:${n === info.lane ? '1.2rem' : '0.7rem'};
+                    font-size:${n === info.lane ? '1.2rem' : '0.75rem'};
                     color:${n === info.lane ? '#fff' : '#666'};
                     font-weight:${n === info.lane ? '800' : '400'};
                     ${n === info.lane ? 'box-shadow:0 0 12px ' + laneColor + '88;animation:lane-pulse 1.5s infinite;' : ''}
@@ -488,6 +609,7 @@ function showLaneInstruction(info) {
                     ${n === info.lane ? '<span style="font-size:0.6rem;margin-top:2px;">YOU</span>' : ''}
                 </div>
             `).join('')}
+        </div>
         <div style="
             margin-top:14px;
             padding:10px 14px;
@@ -497,17 +619,17 @@ function showLaneInstruction(info) {
             text-align:left;
             font-size:0.78rem;
             color:#cbd5e1;
-            line-height:1.4;
+            line-height:1.45;
         ">
             <strong style="color:#00d4ff;">🛡️ Safe Zipper-Merge Protocol (No Overtaking):</strong><br>
             • Shift <strong>one lane at a time</strong> — do not sweep across multiple lanes.<br>
             • If an adjacent vehicle is alongside, <strong>gently yield and merge behind</strong> it.<br>
-            • Always indicate early and maintain safe 2-second braking distance.
+            • Always indicate early and maintain a safe 2-second following distance.
         </div>
         <style>
             @keyframes lane-pulse {
                 0%,100% { transform:scale(1); }
-                50% { transform:scale(1.08); }
+                50% { transform:scale(1.06); }
             }
         </style>
     `;
@@ -519,6 +641,24 @@ function showLaneInstruction(info) {
 // ============================================
 //  LIVE LANE TRAFFIC BARS
 // ============================================
+const TRAFFIC_BAR_CONFIGS = {
+    4: {
+        1: { name: 'Lane 1 — Small',  color: '#2e7d32', types: '🚲🛴🏍️🛵' },
+        2: { name: 'Lane 2 — Medium', color: '#1565c0', types: '🛺🔋🚗🚕🚙' },
+        3: { name: 'Lane 3 — Large',  color: '#e65100', types: '🚐🚌🚑🛻' },
+        4: { name: 'Lane 4 — Heavy',  color: '#b71c1c', types: '🚌🚛🚜🛢️' },
+    },
+    3: {
+        1: { name: 'Lane 1 — Small',         color: '#2e7d32', types: '🚲🛴🏍️🛵' },
+        2: { name: 'Lane 2 — Medium',        color: '#1565c0', types: '🛺🔋🚗🚕🚙' },
+        3: { name: 'Lane 3 — Large & Heavy', color: '#b71c1c', types: '🚐🚑🛻🚌🚛🚜' },
+    },
+    2: {
+        1: { name: 'Lane 1 — Light & Fast',  color: '#1565c0', types: '🚲🏍️🛵🛺🚗🚕🚙' },
+        2: { name: 'Lane 2 — Large & Heavy', color: '#b71c1c', types: '🚐🚑🛻🚌🚛🚜🛢️' },
+    }
+};
+
 function renderLaneTrafficBars() {
     const card = document.getElementById('hub-traffic-card');
     const container = document.getElementById('hub-lane-bars');
@@ -526,35 +666,28 @@ function renderLaneTrafficBars() {
 
     card.style.display = 'block';
 
-    // Count vehicles per lane
-    const laneCounts = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    const laneCounts = {};
+    for (let i = 1; i <= hubRoadLanes; i++) laneCounts[i] = 0;
 
     // Count self
     if (hubSharing && hubSelectedType) {
         const myInfo = getVehicleLaneInfo(hubSelectedType);
-        laneCounts[myInfo.lane]++;
+        laneCounts[myInfo.lane] = (laneCounts[myInfo.lane] || 0) + 1;
     }
 
     // Count others
     hubOtherVehicles.forEach(entry => {
-        const vInfo = getVehicleLaneInfo(entry.data.type);
-        laneCounts[vInfo.lane]++;
+        const vInfo = getVehicleLaneInfo(entry.data);
+        laneCounts[vInfo.lane] = (laneCounts[vInfo.lane] || 0) + 1;
     });
 
-    const total = Object.values(laneCounts).reduce((a,b) => a+b, 0) || 1;
-
-    const laneLabels = {
-        1: { name: 'Lane 1 — Small', color: '#2e7d32', types: '🚲🛴🏍️🛵' },
-        2: { name: 'Lane 2 — Medium', color: '#1565c0', types: '🛺🔋🚗🚕🚙' },
-        3: { name: 'Lane 3 — Large', color: '#e65100', types: '🚐🚌🚑🛻' },
-        4: { name: 'Lane 4 — Heavy', color: '#b71c1c', types: '🚌🚛🚜🛢️' },
-    };
-
+    const total = Object.values(laneCounts).reduce((a, b) => a + b, 0) || 1;
+    const laneLabels = TRAFFIC_BAR_CONFIGS[hubRoadLanes] || TRAFFIC_BAR_CONFIGS[4];
     const myLane = hubSelectedType ? getVehicleLaneInfo(hubSelectedType).lane : 0;
 
     container.innerHTML = Object.entries(laneLabels).map(([laneNum, lane]) => {
-        const count = laneCounts[laneNum];
-        const pct = Math.round((count / total) * 100);
+        const count = laneCounts[laneNum] || 0;
+        const pct = count === 0 ? 0 : Math.round((count / total) * 100);
         const isMyLane = parseInt(laneNum) === myLane;
 
         return `
